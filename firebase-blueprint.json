@@ -60,6 +60,25 @@
       },
       "required": ["id", "householdId", "name", "roleLabel", "color", "avatarKey", "createdAt", "updatedAt"]
     },
+    "Account": {
+      "title": "Account",
+      "description": "Payment wallet/source account such as Cash, Bank, DANA, GoPay, ShopeePay, or any custom digital wallet.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "householdId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "type": { "type": "string", "enum": ["cash", "bank", "ewallet", "other"] },
+        "initialBalance": { "type": "number" },
+        "icon": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "color": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "isDefault": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "householdId", "name", "type", "initialBalance", "icon", "color", "isDefault", "createdByUid", "createdAt", "updatedAt"]
+    },
     "Category": {
       "title": "Category",
       "description": "Income or expense category with optional monthly budget limit.",
@@ -81,7 +100,7 @@
     },
     "Transaction": {
       "title": "Transaction",
-      "description": "Daily income or expense transaction recorded by a family profile.",
+      "description": "Daily income or expense transaction recorded by a family profile and linked to a wallet/payment account.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -92,12 +111,15 @@
         "categoryName": { "type": "string", "minLength": 1, "maxLength": 50 },
         "profileId": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "profileName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "accountId": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "accountName": { "type": "string", "minLength": 0, "maxLength": 50 },
+        "accountType": { "type": "string", "enum": ["cash", "bank", "ewallet", "other"] },
         "note": { "type": "string", "minLength": 0, "maxLength": 240 },
         "merchant": { "type": "string", "minLength": 0, "maxLength": 100 },
         "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
         "yearKey": { "type": "string", "minLength": 4, "maxLength": 4, "pattern": "^[0-9]{4}$" },
-        "source": { "type": "string", "enum": ["manual", "receipt", "voice"] },
+        "source": { "type": "string", "enum": ["manual", "receipt", "voice", "statement"] },
         "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -170,6 +192,10 @@
     "/households/{householdId}/profiles/{profileId}": {
       "schema": { "$ref": "#/entities/FamilyProfile" },
       "description": "Equal-access family member profiles (Suami, Istri, Anak)."
+    },
+    "/households/{householdId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/Account" },
+      "description": "Payment wallets and accounts (Cash, Bank, DANA, GoPay, ShopeePay, etc.)."
     },
     "/households/{householdId}/categories/{categoryId}": {
       "schema": { "$ref": "#/entities/Category" },

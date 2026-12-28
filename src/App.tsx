@@ -27,11 +27,14 @@ import { HistoryView } from './components/HistoryView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
+import { StatementImportModal } from './components/StatementImportModal';
 import { TransactionModal } from './components/TransactionModal';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import {
+  batchImportTransactions,
   createHouseholdInvite,
   createNotificationIfNeeded,
+  deleteAccount,
   deleteCategory,
   deleteHouseholdInvite,
   deleteNotification,
@@ -44,9 +47,11 @@ import {
   getHouseholdMembers,
   getUserHouseholdLink,
   markNotificationRead,
+  saveAccount,
   saveCategory,
   saveHouseholdSettings,
   saveTransaction,
+  seedDefaultAccounts,
   updateActiveProfileLink,
   updateHouseholdName,
   updateProfile,
@@ -54,6 +59,7 @@ import {
 } from './services/firestoreService';
 import {
   DEFAULT_PROFILES,
+  type Account,
   type AppNotification,
   type Category,
   type FamilyProfile,
@@ -118,6 +124,7 @@ export default function App() {
   const [invites, setInvites] = useState<HouseholdInvite[]>([]);
   const [profiles, setProfiles] = useState<FamilyProfile[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [settings, setSettings] = useState<HouseholdSettings>(DEFAULT_SETTINGS);
 
@@ -129,15 +136,18 @@ export default function App() {
   const [loadingMoreHistory, setLoadingMoreHistory] = useState(false);
 
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
-  const [settingsSection, setSettingsSection] = useState<'categories' | 'reminders' | 'family'>('categories');
+  const [settingsSection, setSettingsSection] = useState<'categories' | 'accounts' | 'reminders' | 'family'>('categories');
   const [historyProfileFilter, setHistoryProfileFilter] = useState<string>('all');
+  const [historyAccountFilter, setHistoryAccountFilter] = useState<string>('all');
 
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [txModalMode, setTxModalMode] = useState<'manual' | 'receipt' | 'voice'>('manual');
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [statementModalOpen, setStatementModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [confirmDeleteCat, setConfirmDeleteCat] = useState<Category | null>(null);
+  const [confirmDeleteAcc, setConfirmDeleteAcc] = useState<Account | null>(null);
 
   const showToast = useCallback((next: ToastState) => {
     setToast(next);
@@ -159,6 +169,7 @@ export default function App() {
         setHousehold(null);
         setProfiles([]);
         setCategories([]);
+        setAccounts([]);
         setNotifications([]);
         setYearTransactions([]);
         setHistoryItems([]);
@@ -226,6 +237,20 @@ export default function App() {
       (err) => handleFirestoreError(err, OperationType.LIST, `households/${householdId}/categories`),
     );
 
+    const unsubAccounts = onSnapshot(
+      query(collection(db, 'households', householdId, 'accounts'), where('householdId', '==', householdId), limit(50)),
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as Account);
+        const typeOrder = { cash: 0, bank: 1, ewallet: 2, other: 3 } as Record<string, number>;
+        list.sort((a, b) => {
+          const diff = (typeOrder[a.type] ?? 9) - (typeOrder[b.type] ?? 9);
+          return diff !== 0 ? diff : a.name.localeCompare(b.name);
+        });
+        setAccounts(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, `households/${householdId}/accounts`),
+    );
+
     const unsubNotifications = onSnapshot(
       query(
         collection(db, 'households', householdId, 'notifications'),
@@ -253,6 +278,7 @@ export default function App() {
     return () => {
       unsubProfiles();
       unsubCategories();
+      unsubAccounts();
       unsubNotifications();
       unsubSettings();
     };
@@ -315,6 +341,13 @@ export default function App() {
   }, [profiles, userLink?.activeProfileId, householdId]);
 
   const unreadCount = useMemo(() => notifications.filter((n) => !n.isRead).length, [notifications]);
+
+  const allUniqueTransactions = useMemo(() => {
+    const map = new Map<string, Transaction>();
+    for (const tx of yearTransactions) map.set(tx.id, tx);
+    for (const tx of historyItems) map.set(tx.id, tx);
+    return Array.from(map.values()).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+  }, [yearTransactions, historyItems]);
 
   // Nightly 20:00 (or custom) daily reminder scheduler while app is active
   const triggerDailyReminder = useCallback(
@@ -425,6 +458,17 @@ export default function App() {
       title: 'Transaksi dihapus',
       message: `${tx.categoryName} berhasil dihapus.`,
       tone: 'info',
+    });
+  };
+
+  const handleImportStatementTransactions = async (items: SaveTransactionInput[]) => {
+    if (!householdId) return;
+    const imported = await batchImportTransactions(householdId, items);
+    await reloadTransactions(householdId, selectedYear);
+    showToast({
+      title: 'Import e-Statement berhasil',
+      message: `${imported.length} transaksi telah ditambahkan ke buku kas keluarga.`,
+      tone: 'success',
     });
   };
 
@@ -610,18 +654,21 @@ export default function App() {
         {activeTab === 'dashboard' && (
           <DashboardView
             yearTransactions={yearTransactions}
-            allLoadedTransactions={historyItems.length > 0 ? historyItems : yearTransactions}
+            allLoadedTransactions={allUniqueTransactions}
             categories={categories}
+            accounts={accounts}
             profiles={profiles}
             selectedYear={selectedYear}
             onEditTransaction={handleEditTransaction}
             onOpenNewTransaction={openNewTransaction}
-            onNavigateHistory={(profileFilter) => {
+            onOpenImportStatement={() => setStatementModalOpen(true)}
+            onNavigateHistory={(profileFilter, accountFilter) => {
               setHistoryProfileFilter(profileFilter || 'all');
+              setHistoryAccountFilter(accountFilter || 'all');
               setActiveTab('history');
             }}
-            onNavigateSettings={() => {
-              setSettingsSection('categories');
+            onNavigateSettings={(section) => {
+              setSettingsSection(section || 'categories');
               setActiveTab('settings');
             }}
             onExportExcel={() => handleExportExcel(yearTransactions, `Tahun ${selectedYear}`, 12)}
@@ -632,13 +679,16 @@ export default function App() {
           <HistoryView
             transactions={historyItems}
             categories={categories}
+            accounts={accounts}
             profiles={profiles}
             initialProfileFilter={historyProfileFilter}
+            initialAccountFilter={historyAccountFilter}
             hasMore={historyHasMore}
             loadingMore={loadingMoreHistory}
             onLoadMore={handleLoadMoreHistory}
             onEditTransaction={handleEditTransaction}
             onExportExcel={(filtered, label) => handleExportExcel(filtered, label, 1)}
+            onOpenImportStatement={() => setStatementModalOpen(true)}
           />
         )}
 
@@ -663,7 +713,9 @@ export default function App() {
             profiles={profiles}
             activeProfile={activeProfile}
             categories={categories}
+            accounts={accounts}
             yearTransactions={yearTransactions}
+            allLoadedTransactions={allUniqueTransactions}
             notifications={notifications}
             settings={settings}
             onSaveCategory={async (data) => {
@@ -672,6 +724,16 @@ export default function App() {
             onDeleteCategory={async (cat) => {
               setConfirmDeleteCat(cat);
             }}
+            onSaveAccount={async (data) => {
+              await saveAccount(householdId, data);
+            }}
+            onDeleteAccount={async (acc) => {
+              setConfirmDeleteAcc(acc);
+            }}
+            onSeedDefaultAccounts={async () => {
+              await seedDefaultAccounts(householdId);
+            }}
+            onOpenImportStatement={() => setStatementModalOpen(true)}
             onSaveSettings={async (updates) => {
               await saveHouseholdSettings(householdId, updates);
             }}
@@ -750,11 +812,32 @@ export default function App() {
         initialMode={txModalMode}
         editingTransaction={editingTx}
         categories={categories}
+        accounts={accounts}
         profiles={profiles}
         activeProfile={activeProfile}
         onClose={() => setTxModalOpen(false)}
         onSave={handleSaveTransaction}
         onDelete={handleDeleteTransaction}
+      />
+
+      {/* e-Statement PDF Import & Reconciliation Modal */}
+      <StatementImportModal
+        isOpen={statementModalOpen}
+        accounts={accounts}
+        categories={categories}
+        profiles={profiles}
+        activeProfile={activeProfile}
+        existingTransactions={allUniqueTransactions}
+        onClose={() => setStatementModalOpen(false)}
+        onImportTransactions={handleImportStatementTransactions}
+        onSeedDefaultAccounts={async () => {
+          await seedDefaultAccounts(householdId);
+          showToast({
+            title: 'Dompet default aktif',
+            message: 'Cash, Bank, DANA, GoPay, dan ShopeePay siap dipakai.',
+            tone: 'success',
+          });
+        }}
       />
 
       {/* Profile Switcher Modal */}
@@ -790,6 +873,44 @@ export default function App() {
                   void deleteCategory(householdId, target.id).then(() => {
                     showToast({
                       title: 'Kategori dihapus',
+                      message: `${target.name} telah dihapus.`,
+                      tone: 'info',
+                    });
+                  });
+                }}
+                className="h-11 rounded-xl bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700"
+              >
+                Hapus
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Account / Dompet Confirmation Dialog */}
+      {confirmDeleteAcc && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4 animate-fade-in">
+          <div className="w-full max-w-sm bg-white rounded-2xl p-6 shadow-xl space-y-4">
+            <h3 className="text-base font-semibold text-slate-900">Hapus Dompet?</h3>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Dompet <strong>{confirmDeleteAcc.name}</strong> akan dihapus dari daftar pilihan. Riwayat transaksi lama yang pernah memakai dompet ini tetap aman tersimpan.
+            </p>
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteAcc(null)}
+                className="h-11 rounded-xl border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = confirmDeleteAcc;
+                  setConfirmDeleteAcc(null);
+                  void deleteAccount(householdId, target.id).then(() => {
+                    showToast({
+                      title: 'Dompet dihapus',
                       message: `${target.name} telah dihapus.`,
                       tone: 'info',
                     });

@@ -1,7 +1,9 @@
 import {
+  Banknote,
   Briefcase,
   Car,
   Coffee,
+  CreditCard,
   Gift,
   GraduationCap,
   Heart,
@@ -9,6 +11,7 @@ import {
   Home,
   Landmark,
   MoreHorizontal,
+  Plane,
   Receipt,
   Shirt,
   ShoppingCart,
@@ -17,7 +20,6 @@ import {
   UserCheck,
   Utensils,
   Wallet,
-  Plane,
 } from 'lucide-react';
 
 interface CategoryIconProps {
@@ -27,6 +29,10 @@ interface CategoryIconProps {
 
 export function CategoryIcon({ name, className = 'w-5 h-5' }: CategoryIconProps) {
   switch (name) {
+    case 'banknote':
+      return <Banknote className={className} />;
+    case 'credit-card':
+      return <CreditCard className={className} />;
     case 'wallet':
       return <Wallet className={className} />;
     case 'gift':

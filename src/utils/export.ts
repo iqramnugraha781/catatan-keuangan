@@ -87,11 +87,19 @@ export function exportToExcel(options: {
     Tanggal: tx.date,
     Jenis: tx.type === 'income' ? 'Pemasukan' : 'Pengeluaran',
     Kategori: tx.categoryName,
+    Dompet: tx.accountName || '-',
     'Nominal (Rp)': tx.amount,
     Anggota: tx.profileName,
     Toko: tx.merchant || '-',
     Catatan: tx.note || '-',
-    Sumber: tx.source === 'receipt' ? 'Scan Struk' : tx.source === 'voice' ? 'Suara' : 'Manual',
+    Sumber:
+      tx.source === 'receipt'
+        ? 'Scan Struk'
+        : tx.source === 'voice'
+          ? 'Suara'
+          : tx.source === 'statement'
+            ? 'e-Statement'
+            : 'Manual',
   }));
 
   const workbook = XLSX.utils.book_new();
@@ -104,11 +112,12 @@ export function exportToExcel(options: {
     { wch: 13 },
     { wch: 13 },
     { wch: 18 },
+    { wch: 14 },
     { wch: 16 },
     { wch: 14 },
     { wch: 20 },
     { wch: 32 },
-    { wch: 12 },
+    { wch: 14 },
   ];
   XLSX.utils.book_append_sheet(workbook, wsTx, 'Transaksi');
 
@@ -194,19 +203,20 @@ export function exportToPDF(options: {
 
   autoTable(doc, {
     startY: afterSecond + 14,
-    head: [['Tanggal', 'Kategori', 'Anggota', 'Catatan / Toko', 'Nominal']],
+    head: [['Tanggal', 'Kategori', 'Dompet', 'Anggota', 'Catatan / Toko', 'Nominal']],
     body: transactions.slice(0, 150).map((tx) => [
       formatDateID(tx.date),
       tx.categoryName,
+      tx.accountName || '-',
       tx.profileName,
       [tx.merchant, tx.note].filter(Boolean).join(' - ') || '-',
       `${tx.type === 'income' ? '+' : '-'}${formatRupiah(tx.amount)}`,
     ]),
     theme: 'striped',
     headStyles: { fillColor: [15, 118, 110], textColor: [255, 255, 255] },
-    styles: { fontSize: 8, cellPadding: 2.2 },
+    styles: { fontSize: 7.5, cellPadding: 2 },
     columnStyles: {
-      4: { halign: 'right' },
+      5: { halign: 'right' },
     },
   });
 

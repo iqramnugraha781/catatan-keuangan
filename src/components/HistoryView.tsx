@@ -1,35 +1,42 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Loader2, Search, SlidersHorizontal, X } from 'lucide-react';
-import type { Category, FamilyProfile, Transaction } from '../types';
+import { Download, FileText, Loader2, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ACCOUNT_TYPE_LABELS, type Account, type Category, type FamilyProfile, type Transaction } from '../types';
 import { formatDateLongID, formatMonthLabelID, formatRupiah } from '../utils/format';
 import { CategoryIcon } from './CategoryIcon';
 
 interface HistoryViewProps {
   transactions: Transaction[];
   categories: Category[];
+  accounts: Account[];
   profiles: FamilyProfile[];
   initialProfileFilter?: string;
+  initialAccountFilter?: string;
   hasMore: boolean;
   loadingMore: boolean;
   onLoadMore: () => void;
   onEditTransaction: (tx: Transaction) => void;
   onExportExcel: (filtered: Transaction[], label: string) => void;
+  onOpenImportStatement?: () => void;
 }
 
 export function HistoryView({
   transactions,
   categories,
+  accounts,
   profiles,
   initialProfileFilter = 'all',
+  initialAccountFilter = 'all',
   hasMore,
   loadingMore,
   onLoadMore,
   onEditTransaction,
   onExportExcel,
+  onOpenImportStatement,
 }: HistoryViewProps) {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense'>('all');
   const [profileFilter, setProfileFilter] = useState(initialProfileFilter);
+  const [accountFilter, setAccountFilter] = useState(initialAccountFilter);
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [monthFilter, setMonthFilter] = useState('all');
   const [showFilters, setShowFilters] = useState(false);
@@ -39,6 +46,11 @@ export function HistoryView({
   useEffect(() => {
     setProfileFilter(initialProfileFilter);
   }, [initialProfileFilter]);
+
+  useEffect(() => {
+    setAccountFilter(initialAccountFilter);
+    if (initialAccountFilter !== 'all') setShowFilters(true);
+  }, [initialAccountFilter]);
 
   useEffect(() => {
     if (!hasMore || loadingMore) return;
@@ -73,15 +85,16 @@ export function HistoryView({
     return transactions.filter((tx) => {
       if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
       if (profileFilter !== 'all' && tx.profileId !== profileFilter) return false;
+      if (accountFilter !== 'all' && tx.accountId !== accountFilter) return false;
       if (categoryFilter !== 'all' && tx.categoryId !== categoryFilter) return false;
       if (monthFilter !== 'all' && tx.monthKey !== monthFilter) return false;
       if (q) {
-        const hay = `${tx.note} ${tx.merchant} ${tx.categoryName} ${tx.profileName}`.toLowerCase();
+        const hay = `${tx.note} ${tx.merchant} ${tx.categoryName} ${tx.profileName} ${tx.accountName || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [transactions, search, typeFilter, profileFilter, categoryFilter, monthFilter]);
+  }, [transactions, search, typeFilter, profileFilter, accountFilter, categoryFilter, monthFilter]);
 
   const groupedByDate = useMemo(() => {
     const groups = new Map<string, Transaction[]>();
@@ -100,12 +113,18 @@ export function HistoryView({
   }, [filtered]);
 
   const hasActiveFilter =
-    typeFilter !== 'all' || profileFilter !== 'all' || categoryFilter !== 'all' || monthFilter !== 'all' || search.trim() !== '';
+    typeFilter !== 'all' ||
+    profileFilter !== 'all' ||
+    accountFilter !== 'all' ||
+    categoryFilter !== 'all' ||
+    monthFilter !== 'all' ||
+    search.trim() !== '';
 
   const resetFilters = () => {
     setSearch('');
     setTypeFilter('all');
     setProfileFilter('all');
+    setAccountFilter('all');
     setCategoryFilter('all');
     setMonthFilter('all');
   };
@@ -137,6 +156,17 @@ export function HistoryView({
             <SlidersHorizontal className="w-4 h-4" />
             <span>Filter</span>
           </button>
+          {onOpenImportStatement && (
+            <button
+              type="button"
+              onClick={onOpenImportStatement}
+              className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              title="Import e-Statement PDF"
+            >
+              <FileText className="w-4 h-4 text-[#0F766E]" />
+              <span className="hidden sm:inline">Import PDF</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onExportExcel(filtered, monthFilter === 'all' ? 'Semua Periode' : formatMonthLabelID(monthFilter))}
@@ -184,7 +214,22 @@ export function HistoryView({
 
         {/* Expanded Filters */}
         {showFilters && (
-          <div className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-[11px] font-medium text-slate-500 mb-1">Dompet / Sumber Dana</label>
+              <select
+                value={accountFilter}
+                onChange={(e) => setAccountFilter(e.target.value)}
+                className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-900"
+              >
+                <option value="all">Semua dompet</option>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} ({ACCOUNT_TYPE_LABELS[a.type]})
+                  </option>
+                ))}
+              </select>
+            </div>
             <div>
               <label className="block text-[11px] font-medium text-slate-500 mb-1">Anggota Keluarga</label>
               <select
@@ -289,8 +334,19 @@ export function HistoryView({
                               {tx.merchant || tx.note || tx.categoryName}
                             </p>
                             <p className="text-xs text-slate-500 truncate mt-0.5">
-                              {tx.categoryName} · {tx.profileName}
-                              {tx.source !== 'manual' ? ` · ${tx.source === 'receipt' ? 'Struk' : 'Suara'}` : ''}
+                              {tx.categoryName}
+                              {tx.accountName ? ` · ${tx.accountName}` : ''}
+                              {' · '}
+                              {tx.profileName}
+                              {tx.source !== 'manual'
+                                ? ` · ${
+                                    tx.source === 'receipt'
+                                      ? 'Struk'
+                                      : tx.source === 'voice'
+                                        ? 'Suara'
+                                        : 'e-Statement'
+                                  }`
+                                : ''}
                             </p>
                           </div>
                         </div>

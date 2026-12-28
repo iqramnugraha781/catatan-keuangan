@@ -100,6 +100,22 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidAccount(data, householdId, accountId) {
+      return data.keys().hasAll(['id', 'householdId', 'name', 'type', 'initialBalance', 'icon', 'color', 'isDefault', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'householdId', 'name', 'type', 'initialBalance', 'icon', 'color', 'isDefault', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id == accountId && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.householdId is string && data.householdId == householdId && isValidId(data.householdId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 50 &&
+        data.type in ['cash', 'bank', 'ewallet', 'other'] &&
+        data.initialBalance is number && data.initialBalance >= 0 && data.initialBalance <= 100000000000 &&
+        data.icon is string && data.icon.size() >= 1 && data.icon.size() <= 32 &&
+        data.color is string && data.color.size() >= 4 && data.color.size() <= 20 &&
+        data.isDefault is bool &&
+        data.createdByUid is string && isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidCategory(data, householdId, categoryId) {
       return data.keys().hasAll(['id', 'householdId', 'name', 'type', 'monthlyBudget', 'icon', 'color', 'isDefault', 'createdByUid', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['id', 'householdId', 'name', 'type', 'monthlyBudget', 'icon', 'color', 'isDefault', 'createdByUid', 'createdAt', 'updatedAt']) &&
@@ -118,7 +134,7 @@ service cloud.firestore {
 
     function isValidTransaction(data, householdId, transactionId) {
       return data.keys().hasAll(['id', 'householdId', 'type', 'amount', 'categoryId', 'categoryName', 'profileId', 'profileName', 'note', 'merchant', 'date', 'monthKey', 'yearKey', 'source', 'authorUid', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'householdId', 'type', 'amount', 'categoryId', 'categoryName', 'profileId', 'profileName', 'note', 'merchant', 'date', 'monthKey', 'yearKey', 'source', 'authorUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'householdId', 'type', 'amount', 'categoryId', 'categoryName', 'profileId', 'profileName', 'accountId', 'accountName', 'accountType', 'note', 'merchant', 'date', 'monthKey', 'yearKey', 'source', 'authorUid', 'createdAt', 'updatedAt']) &&
         data.id is string && data.id == transactionId && isValidId(data.id) &&
         data.householdId is string && data.householdId == householdId && isValidId(data.householdId) &&
         data.type in ['income', 'expense'] &&
@@ -127,12 +143,15 @@ service cloud.firestore {
         data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 50 &&
         data.profileId is string && data.profileId.size() >= 1 && data.profileId.size() <= 40 && data.profileId.matches('^[a-zA-Z0-9_\\-]+$') &&
         data.profileName is string && data.profileName.size() >= 1 && data.profileName.size() <= 40 &&
+        (!('accountId' in data) || (data.accountId is string && data.accountId.size() <= 64)) &&
+        (!('accountName' in data) || (data.accountName is string && data.accountName.size() <= 50)) &&
+        (!('accountType' in data) || (data.accountType in ['cash', 'bank', 'ewallet', 'other'])) &&
         data.note is string && data.note.size() <= 240 &&
         data.merchant is string && data.merchant.size() <= 100 &&
         data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
         data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
         data.yearKey is string && data.yearKey.size() == 4 && data.yearKey.matches('^[0-9]{4}$') &&
-        data.source in ['manual', 'receipt', 'voice'] &&
+        data.source in ['manual', 'receipt', 'voice', 'statement'] &&
         data.authorUid is string && isValidId(data.authorUid) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -252,7 +271,7 @@ service cloud.firestore {
           isHouseholdOwner(householdId) && existing().role != 'owner';
       }
 
-      // /invites/{inviteCode} (PII Isolated - email only readable by household members or exact invited verified user)
+      // /invites/{inviteCode} (PII Isolated)
       match /invites/{inviteCode} {
         allow get: if isValidId(householdId) && isValidInviteCode(inviteCode) &&
           isVerifiedUser() &&
@@ -306,6 +325,28 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // /accounts/{accountId} (Dompet / Sumber Dana)
+      match /accounts/{accountId} {
+        allow get: if isValidId(householdId) && isValidId(accountId) && isHouseholdMember(householdId);
+        allow list: if isHouseholdMember(householdId) && resource.data.householdId == householdId;
+        allow create: if isVerifiedUser() && isValidId(householdId) && isValidId(accountId) &&
+          isValidAccount(incoming(), householdId, accountId) &&
+          (isHouseholdMember(householdId) || isHouseholdOwnerAfter(householdId)) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidAccount(incoming(), householdId, accountId) &&
+          isValidId(householdId) && isValidId(accountId) &&
+          isHouseholdMember(householdId) &&
+          incoming().id == existing().id &&
+          incoming().householdId == existing().householdId &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'initialBalance', 'icon', 'color', 'updatedAt']);
+        allow delete: if isValidId(householdId) && isValidId(accountId) && isHouseholdMember(householdId);
+      }
+
       // /categories/{categoryId}
       match /categories/{categoryId} {
         allow get: if isValidId(householdId) && isValidId(categoryId) && isHouseholdMember(householdId);
@@ -346,7 +387,7 @@ service cloud.firestore {
           incoming().authorUid == existing().authorUid &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['type', 'amount', 'categoryId', 'categoryName', 'profileId', 'profileName', 'note', 'merchant', 'date', 'monthKey', 'yearKey', 'source', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['type', 'amount', 'categoryId', 'categoryName', 'profileId', 'profileName', 'accountId', 'accountName', 'accountType', 'note', 'merchant', 'date', 'monthKey', 'yearKey', 'source', 'updatedAt']);
         allow delete: if isValidId(householdId) && isValidId(transactionId) && isHouseholdMember(householdId);
       }
 

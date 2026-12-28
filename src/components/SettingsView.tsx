@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Bell,
   Check,
   Copy,
+  FileText,
   KeyRound,
   LogOut,
   Plus,
@@ -11,8 +12,12 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  ACCOUNT_ICON_OPTIONS,
+  ACCOUNT_TYPE_LABELS,
   CATEGORY_COLOR_OPTIONS,
   CATEGORY_ICON_OPTIONS,
+  type Account,
+  type AccountType,
   type AppNotification,
   type Category,
   type FamilyProfile,
@@ -35,14 +40,16 @@ import { CategoryIcon } from './CategoryIcon';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsViewProps {
-  initialSection?: 'categories' | 'reminders' | 'family';
+  initialSection?: 'categories' | 'accounts' | 'reminders' | 'family';
   household: Household;
   members: HouseholdMember[];
   invites: HouseholdInvite[];
   profiles: FamilyProfile[];
   activeProfile: FamilyProfile;
   categories: Category[];
+  accounts: Account[];
   yearTransactions: Transaction[];
+  allLoadedTransactions: Transaction[];
   notifications: AppNotification[];
   settings: HouseholdSettings;
   onSaveCategory: (data: {
@@ -54,6 +61,17 @@ interface SettingsViewProps {
     color: string;
   }) => Promise<void>;
   onDeleteCategory: (cat: Category) => Promise<void>;
+  onSaveAccount: (data: {
+    id?: string;
+    name: string;
+    type: AccountType;
+    initialBalance: number;
+    icon: string;
+    color: string;
+  }) => Promise<void>;
+  onDeleteAccount: (acc: Account) => Promise<void>;
+  onSeedDefaultAccounts: () => Promise<void>;
+  onOpenImportStatement: () => void;
   onSaveSettings: (updates: {
     dailyReminderEnabled: boolean;
     dailyReminderTime: string;
@@ -79,11 +97,17 @@ export function SettingsView({
   profiles,
   activeProfile,
   categories,
+  accounts,
   yearTransactions,
+  allLoadedTransactions,
   notifications,
   settings,
   onSaveCategory,
   onDeleteCategory,
+  onSaveAccount,
+  onDeleteAccount,
+  onSeedDefaultAccounts,
+  onOpenImportStatement,
   onSaveSettings,
   onRequestNotificationPermission,
   onTestReminder,
@@ -96,9 +120,13 @@ export function SettingsView({
   onDeleteInvite,
   onSignOut,
 }: SettingsViewProps) {
-  const [section, setSection] = useState<'categories' | 'reminders' | 'family'>(initialSection);
+  const [section, setSection] = useState<'categories' | 'accounts' | 'reminders' | 'family'>(initialSection);
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    setSection(initialSection);
+  }, [initialSection]);
 
   // Category form state
   const [catName, setCatName] = useState('');
@@ -108,6 +136,14 @@ export function SettingsView({
   const [catColor, setCatColor] = useState('#0F766E');
   const [editingBudgetId, setEditingBudgetId] = useState<string | null>(null);
   const [editingBudgetValue, setEditingBudgetValue] = useState(0);
+
+  // Account / Wallet form state
+  const [accEditingId, setAccEditingId] = useState<string | null>(null);
+  const [accName, setAccName] = useState('');
+  const [accType, setAccType] = useState<AccountType>('ewallet');
+  const [accInitialBalance, setAccInitialBalance] = useState(0);
+  const [accIcon, setAccIcon] = useState('smartphone');
+  const [accColor, setAccColor] = useState('#0F766E');
 
   // Reminder state
   const [reminderEnabled, setReminderEnabled] = useState(settings.dailyReminderEnabled);
@@ -209,13 +245,45 @@ export function SettingsView({
     }
   };
 
+  const handleSubmitAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!accName.trim()) return;
+    setErrorMsg('');
+    try {
+      await onSaveAccount({
+        id: accEditingId || undefined,
+        name: accName.trim(),
+        type: accType,
+        initialBalance: accInitialBalance,
+        icon: accIcon,
+        color: accColor,
+      });
+      flash(accEditingId ? 'Dompet berhasil diperbarui.' : 'Dompet baru berhasil ditambahkan.');
+      setAccEditingId(null);
+      setAccName('');
+      setAccType('ewallet');
+      setAccInitialBalance(0);
+      setAccIcon('smartphone');
+      setAccColor('#0F766E');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan dompet.');
+    }
+  };
+
+  const accountBalance = (acc: Account) => {
+    const txs = allLoadedTransactions.filter((t) => t.accountId === acc.id);
+    const inc = txs.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
+    const exp = txs.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+    return acc.initialBalance + inc - exp;
+  };
+
   const notificationPermission =
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
 
   return (
     <div className="space-y-5">
       {/* Sub-navigation */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-1.5 grid grid-cols-3 gap-1">
+      <div className="bg-white border border-slate-200 rounded-2xl p-1.5 grid grid-cols-4 gap-1">
         <button
           type="button"
           onClick={() => setSection('categories')}
@@ -223,7 +291,16 @@ export function SettingsView({
             section === 'categories' ? 'bg-[#0F766E] text-white' : 'text-slate-600 hover:bg-slate-50'
           }`}
         >
-          Kategori & Budget
+          Kategori
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('accounts')}
+          className={`h-10 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+            section === 'accounts' ? 'bg-[#0F766E] text-white' : 'text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          Dompet
         </button>
         <button
           type="button"
@@ -475,6 +552,225 @@ export function SettingsView({
                 </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* ACCOUNTS / DOMPET */}
+      {section === 'accounts' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Add/Edit Wallet Form */}
+          <form
+            onSubmit={(e) => void handleSubmitAccount(e)}
+            className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  {accEditingId ? 'Ubah Dompet / Rekening' : 'Tambah Dompet / Rekening'}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Pisahkan Cash, Bank, DANA, GoPay, ShopeePay, OVO, atau dompet lainnya.
+                </p>
+              </div>
+              {accEditingId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccEditingId(null);
+                    setAccName('');
+                    setAccType('ewallet');
+                    setAccInitialBalance(0);
+                    setAccIcon('smartphone');
+                    setAccColor('#0F766E');
+                  }}
+                  className="text-xs font-medium text-slate-500 hover:text-slate-900"
+                >
+                  Batal
+                </button>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Nama Dompet / Bank</label>
+              <input
+                type="text"
+                required
+                maxLength={50}
+                value={accName}
+                onChange={(e) => setAccName(e.target.value)}
+                placeholder="Contoh: BCA, Mandiri, OVO, LinkAja, Kas Rumah"
+                className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-[#0F766E]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Jenis</label>
+              <select
+                value={accType}
+                onChange={(e) => setAccType(e.target.value as AccountType)}
+                className="w-full h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:border-[#0F766E]"
+              >
+                <option value="cash">Tunai / Cash</option>
+                <option value="bank">Bank</option>
+                <option value="ewallet">E-Wallet (DANA, GoPay, ShopeePay, dll.)</option>
+                <option value="other">Lainnya</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Saldo Awal (Rp)</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={formatInputNumber(accInitialBalance)}
+                onChange={(e) => setAccInitialBalance(parseRupiahInput(e.target.value))}
+                placeholder="0"
+                className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0F766E]"
+              />
+              <p className="text-[11px] text-slate-400 mt-1">
+                Opsional, untuk menyesuaikan saldo awal sebelum pencatatan di KasKeluarga.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">Ikon</label>
+              <div className="grid grid-cols-5 gap-1.5">
+                {ACCOUNT_ICON_OPTIONS.map((icon) => (
+                  <button
+                    key={icon}
+                    type="button"
+                    onClick={() => setAccIcon(icon)}
+                    className={`h-10 rounded-lg border flex items-center justify-center transition ${
+                      accIcon === icon
+                        ? 'border-[#0F766E] bg-[#0F766E]/10 text-[#0F766E]'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <CategoryIcon name={icon} className="w-4.5 h-4.5" />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">Warna</label>
+              <div className="flex flex-wrap gap-2">
+                {CATEGORY_COLOR_OPTIONS.map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    onClick={() => setAccColor(color)}
+                    className={`w-7 h-7 rounded-full transition ${
+                      accColor === color ? 'ring-2 ring-offset-2 ring-slate-900' : ''
+                    }`}
+                    style={{ backgroundColor: color }}
+                    aria-label={`Pilih warna ${color}`}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full h-11 rounded-xl bg-[#0F766E] text-white text-sm font-semibold hover:bg-[#115E59] inline-flex items-center justify-center gap-2"
+            >
+              {accEditingId ? <Check className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+              <span>{accEditingId ? 'Simpan Perubahan' : 'Tambah Dompet'}</span>
+            </button>
+          </form>
+
+          {/* Wallet List & e-Statement trigger */}
+          <div className="lg:col-span-7 space-y-4">
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">Daftar Dompet &amp; Sumber Dana</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Saldo dihitung dari saldo awal ditambah transaksi yang tercatat pada dompet tersebut.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenImportStatement}
+                  className="h-9 px-3 rounded-xl border border-[#0F766E] text-[#0F766E] text-xs font-semibold hover:bg-[#0F766E]/5 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Import e-Statement</span>
+                </button>
+              </div>
+
+              {accounts.length === 0 ? (
+                <div className="py-8 text-center space-y-3 border-t border-slate-100">
+                  <p className="text-xs text-slate-600">
+                    Belum ada dompet yang aktif. Aktifkan daftar default (Cash, Bank, DANA, GoPay, ShopeePay) dengan satu ketukan.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void onSeedDefaultAccounts().then(() => flash('5 dompet default berhasil diaktifkan.'))}
+                    className="h-10 px-4 rounded-xl bg-[#0F766E] text-white text-xs font-semibold hover:bg-[#115E59]"
+                  >
+                    Aktifkan Dompet Default
+                  </button>
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {accounts.map((acc) => {
+                    const bal = accountBalance(acc);
+                    return (
+                      <div key={acc.id} className="py-3 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className="w-10 h-10 rounded-full text-white flex items-center justify-center shrink-0"
+                            style={{ backgroundColor: acc.color }}
+                          >
+                            <CategoryIcon name={acc.icon} className="w-4.5 h-4.5" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-slate-900 truncate">{acc.name}</p>
+                            <p className="text-xs text-slate-500 font-mono tabular-nums truncate">
+                              {ACCOUNT_TYPE_LABELS[acc.type]} · Awal {formatRupiah(acc.initialBalance)}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`text-sm font-bold font-mono tabular-nums ${
+                              bal < 0 ? 'text-rose-700' : 'text-slate-900'
+                            }`}
+                          >
+                            {bal < 0 ? '-' : ''}
+                            {formatRupiah(Math.abs(bal))}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAccEditingId(acc.id);
+                              setAccName(acc.name);
+                              setAccType(acc.type);
+                              setAccInitialBalance(acc.initialBalance);
+                              setAccIcon(acc.icon);
+                              setAccColor(acc.color);
+                            }}
+                            className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            Ubah
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void onDeleteAccount(acc)}
+                            className="min-w-[34px] min-h-[34px] rounded-lg text-slate-400 hover:text-rose-700 hover:bg-rose-50 flex items-center justify-center transition-colors"
+                            aria-label={`Hapus ${acc.name}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

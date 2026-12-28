@@ -11,12 +11,15 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type {
-  Category,
-  FamilyProfile,
-  Transaction,
-  TransactionSource,
-  TransactionType,
+import {
+  ACCOUNT_TYPE_LABELS,
+  type Account,
+  type AccountType,
+  type Category,
+  type FamilyProfile,
+  type Transaction,
+  type TransactionSource,
+  type TransactionType,
 } from '../types';
 import {
   compressImageToBase64,
@@ -57,6 +60,7 @@ interface TransactionModalProps {
   initialMode?: InputMode;
   editingTransaction?: Transaction | null;
   categories: Category[];
+  accounts: Account[];
   profiles: FamilyProfile[];
   activeProfile: FamilyProfile;
   onClose: () => void;
@@ -68,6 +72,9 @@ interface TransactionModalProps {
     categoryName: string;
     profileId: string;
     profileName: string;
+    accountId?: string;
+    accountName?: string;
+    accountType?: AccountType;
     note: string;
     merchant: string;
     date: string;
@@ -81,6 +88,7 @@ export function TransactionModal({
   initialMode = 'manual',
   editingTransaction = null,
   categories,
+  accounts,
   profiles,
   activeProfile,
   onClose,
@@ -91,6 +99,7 @@ export function TransactionModal({
   const [type, setType] = useState<TransactionType>('expense');
   const [amount, setAmount] = useState(0);
   const [categoryId, setCategoryId] = useState('');
+  const [accountId, setAccountId] = useState('');
   const [profileId, setProfileId] = useState(activeProfile.id);
   const [date, setDate] = useState(getTodayISO());
   const [merchant, setMerchant] = useState('');
@@ -171,6 +180,7 @@ export function TransactionModal({
       setType(editingTransaction.type);
       setAmount(editingTransaction.amount);
       setCategoryId(editingTransaction.categoryId);
+      setAccountId(editingTransaction.accountId || accounts[0]?.id || '');
       setProfileId(editingTransaction.profileId);
       setDate(editingTransaction.date);
       setMerchant(editingTransaction.merchant || '');
@@ -182,13 +192,15 @@ export function TransactionModal({
       setAmount(0);
       const firstExpense = categories.find((c) => c.type === 'expense');
       setCategoryId(firstExpense?.id || categories[0]?.id || '');
+      const defaultAcc = accounts.find((a) => a.id === 'acc_cash') || accounts[0];
+      setAccountId(defaultAcc?.id || '');
       setProfileId(activeProfile.id);
       setDate(getTodayISO());
       setMerchant('');
       setNote('');
       setSource(initialMode === 'receipt' ? 'receipt' : initialMode === 'voice' ? 'voice' : 'manual');
     }
-  }, [isOpen, editingTransaction, initialMode, activeProfile.id, categories]);
+  }, [isOpen, editingTransaction, initialMode, activeProfile.id, categories, accounts]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -219,6 +231,15 @@ export function TransactionModal({
     );
   };
 
+  const findAccountByName = (name?: string): Account | undefined => {
+    if (!name || !name.trim() || accounts.length === 0) return undefined;
+    const normalized = name.trim().toLowerCase();
+    return (
+      accounts.find((a) => a.name.toLowerCase() === normalized) ||
+      accounts.find((a) => a.name.toLowerCase().includes(normalized) || normalized.includes(a.name.toLowerCase()))
+    );
+  };
+
   const processReceiptFile = async (file: File) => {
     setFormError('');
     setReceiptInfo('');
@@ -236,6 +257,7 @@ export function TransactionModal({
           mimeType,
           todayDate: getTodayISO(),
           categories: categories.map((c) => ({ name: c.name, type: c.type })),
+          accounts: accounts.map((a) => ({ name: a.name, type: a.type })),
         }),
       });
       const data = (await response.json()) as {
@@ -244,6 +266,7 @@ export function TransactionModal({
         amount?: number;
         date?: string;
         categoryName?: string;
+        accountName?: string;
         note?: string;
         confidence?: string;
       };
@@ -260,6 +283,9 @@ export function TransactionModal({
 
       const matched = findCategoryByName(data.categoryName || 'Lain-lain', 'expense');
       if (matched) setCategoryId(matched.id);
+
+      const matchedAcc = findAccountByName(data.accountName);
+      if (matchedAcc) setAccountId(matchedAcc.id);
 
       setReceiptInfo(
         data.amount && data.amount > 0
@@ -329,6 +355,7 @@ export function TransactionModal({
           ...payload,
           todayDate: getTodayISO(),
           categories: categories.map((c) => ({ name: c.name, type: c.type })),
+          accounts: accounts.map((a) => ({ name: a.name, type: a.type })),
         }),
       });
       const data = (await response.json()) as {
@@ -337,6 +364,7 @@ export function TransactionModal({
         type?: TransactionType;
         amount?: number;
         categoryName?: string;
+        accountName?: string;
         note?: string;
         merchant?: string;
         date?: string;
@@ -355,6 +383,9 @@ export function TransactionModal({
 
       const matched = findCategoryByName(data.categoryName || '', nextType);
       if (matched) setCategoryId(matched.id);
+
+      const matchedAcc = findAccountByName(data.accountName);
+      if (matchedAcc) setAccountId(matchedAcc.id);
 
       setVoiceInfo(`Terbaca: "${data.transcript || payload.transcript || ''}". Periksa lalu ketuk Simpan.`);
       setMode('manual');
@@ -498,6 +529,7 @@ export function TransactionModal({
       return;
     }
     const chosenProfile = profiles.find((p) => p.id === profileId) || activeProfile;
+    const chosenAccount = accounts.find((a) => a.id === accountId);
 
     setSubmitting(true);
     try {
@@ -509,6 +541,9 @@ export function TransactionModal({
         categoryName: chosenCat.name,
         profileId: chosenProfile.id,
         profileName: chosenProfile.name,
+        accountId: chosenAccount?.id,
+        accountName: chosenAccount?.name,
+        accountType: chosenAccount?.type,
         note,
         merchant,
         date,
@@ -882,6 +917,36 @@ export function TransactionModal({
                   })}
                 </div>
               </div>
+
+              {/* Dompet / Sumber Dana */}
+              {accounts.length > 0 && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                    Dompet / Sumber Dana
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {accounts.map((acc) => {
+                      const selected = acc.id === accountId;
+                      return (
+                        <button
+                          key={acc.id}
+                          type="button"
+                          onClick={() => setAccountId(acc.id)}
+                          className={`h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition ${
+                            selected
+                              ? 'border-[#0F766E] bg-[#0F766E]/10 text-[#0F766E]'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                          title={ACCOUNT_TYPE_LABELS[acc.type]}
+                        >
+                          <CategoryIcon name={acc.icon} className="w-3.5 h-3.5" />
+                          <span>{acc.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Profile & Date */}
               <div className="grid grid-cols-2 gap-3">

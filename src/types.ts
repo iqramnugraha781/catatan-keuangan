@@ -1,7 +1,8 @@
 import type { Timestamp } from 'firebase/firestore';
 
 export type TransactionType = 'income' | 'expense';
-export type TransactionSource = 'manual' | 'receipt' | 'voice';
+export type TransactionSource = 'manual' | 'receipt' | 'voice' | 'statement';
+export type AccountType = 'cash' | 'bank' | 'ewallet' | 'other';
 export type FamilyRoleLabel = 'Suami' | 'Istri' | 'Anak';
 export type NotificationType = 'budget_warning' | 'budget_exceeded' | 'daily_reminder';
 export type NavTab = 'dashboard' | 'history' | 'reports' | 'settings';
@@ -46,6 +47,20 @@ export interface FamilyProfile {
   updatedAt?: Timestamp | Date;
 }
 
+export interface Account {
+  id: string;
+  householdId: string;
+  name: string;
+  type: AccountType;
+  initialBalance: number;
+  icon: string;
+  color: string;
+  isDefault: boolean;
+  createdByUid: string;
+  createdAt?: Timestamp | Date;
+  updatedAt?: Timestamp | Date;
+}
+
 export interface Category {
   id: string;
   householdId: string;
@@ -69,6 +84,9 @@ export interface Transaction {
   categoryName: string;
   profileId: string;
   profileName: string;
+  accountId?: string;
+  accountName?: string;
+  accountType?: AccountType;
   note: string;
   merchant: string;
   date: string; // YYYY-MM-DD
@@ -109,6 +127,30 @@ export interface UserHouseholdLink {
   activeProfileId: string;
   updatedAt?: Timestamp | Date;
 }
+
+export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
+  cash: 'Tunai / Cash',
+  bank: 'Bank',
+  ewallet: 'E-Wallet',
+  other: 'Lainnya',
+};
+
+export const DEFAULT_ACCOUNTS: Array<{
+  id: string;
+  name: string;
+  type: AccountType;
+  initialBalance: number;
+  icon: string;
+  color: string;
+}> = [
+  { id: 'acc_cash', name: 'Cash', type: 'cash', initialBalance: 0, icon: 'banknote', color: '#047857' },
+  { id: 'acc_bank', name: 'Bank', type: 'bank', initialBalance: 0, icon: 'landmark', color: '#1D4ED8' },
+  { id: 'acc_dana', name: 'DANA', type: 'ewallet', initialBalance: 0, icon: 'smartphone', color: '#0284C7' },
+  { id: 'acc_gopay', name: 'GoPay', type: 'ewallet', initialBalance: 0, icon: 'smartphone', color: '#0F766E' },
+  { id: 'acc_shopeepay', name: 'ShopeePay', type: 'ewallet', initialBalance: 0, icon: 'credit-card', color: '#EA580C' },
+];
+
+export const ACCOUNT_ICON_OPTIONS = ['banknote', 'landmark', 'credit-card', 'smartphone', 'wallet'];
 
 export const DEFAULT_PROFILES: Array<{
   id: string;

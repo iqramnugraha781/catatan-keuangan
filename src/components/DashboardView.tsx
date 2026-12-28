@@ -5,6 +5,7 @@ import {
   Camera,
   ChevronRight,
   Download,
+  FileText,
   Mic,
   Plus,
 } from 'lucide-react';
@@ -17,7 +18,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { Category, FamilyProfile, Transaction } from '../types';
+import { ACCOUNT_TYPE_LABELS, type Account, type Category, type FamilyProfile, type Transaction } from '../types';
 import {
   formatCompactRupiah,
   formatDateID,
@@ -32,12 +33,14 @@ interface DashboardViewProps {
   yearTransactions: Transaction[];
   allLoadedTransactions: Transaction[];
   categories: Category[];
+  accounts: Account[];
   profiles: FamilyProfile[];
   selectedYear: string;
   onEditTransaction: (tx: Transaction) => void;
   onOpenNewTransaction: (mode: 'manual' | 'receipt' | 'voice') => void;
-  onNavigateHistory: (profileFilter?: string) => void;
-  onNavigateSettings: () => void;
+  onOpenImportStatement: () => void;
+  onNavigateHistory: (profileFilter?: string, accountFilter?: string) => void;
+  onNavigateSettings: (section?: 'categories' | 'accounts' | 'reminders' | 'family') => void;
   onExportExcel: () => void;
 }
 
@@ -45,10 +48,12 @@ export function DashboardView({
   yearTransactions,
   allLoadedTransactions,
   categories,
+  accounts,
   profiles,
   selectedYear,
   onEditTransaction,
   onOpenNewTransaction,
+  onOpenImportStatement,
   onNavigateHistory,
   onNavigateSettings,
   onExportExcel,
@@ -95,6 +100,21 @@ export function DashboardView({
       };
     });
   }, [profiles, yearTransactions]);
+
+  const accountStats = useMemo(() => {
+    return accounts.map((acc) => {
+      const txs = allLoadedTransactions.filter((t) => t.accountId === acc.id);
+      const income = txs.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
+      const expense = txs.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+      return {
+        account: acc,
+        income,
+        expense,
+        balance: acc.initialBalance + income - expense,
+        count: txs.length,
+      };
+    });
+  }, [accounts, allLoadedTransactions]);
 
   const monthlyChartData = useMemo(() => {
     const buckets = MONTHS_SHORT_ID.map((label, idx) => ({
@@ -202,7 +222,7 @@ export function DashboardView({
             </div>
           </div>
 
-          <div className="mt-6 grid grid-cols-3 gap-2">
+          <div className="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-2">
             <button
               type="button"
               onClick={() => onOpenNewTransaction('manual')}
@@ -226,6 +246,14 @@ export function DashboardView({
             >
               <Mic className="w-4 h-4" />
               <span>Suara</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenImportStatement}
+              className="h-11 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <FileText className="w-4 h-4" />
+              <span>e-Statement</span>
             </button>
           </div>
         </div>
@@ -273,6 +301,87 @@ export function DashboardView({
             ))}
           </div>
         </div>
+      </section>
+
+      {/* Wallet / Account Balances */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">Dompet &amp; Sumber Dana</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Cash, rekening bank, dan e-wallet (DANA, GoPay, ShopeePay, dll.)
+            </p>
+          </div>
+          <div className="flex items-center gap-3 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={onOpenImportStatement}
+              className="text-[#0F766E] hover:underline whitespace-nowrap"
+            >
+              Import PDF
+            </button>
+            <span className="text-slate-200">|</span>
+            <button
+              type="button"
+              onClick={() => onNavigateSettings('accounts')}
+              className="text-[#0F766E] hover:underline whitespace-nowrap"
+            >
+              Kelola Dompet
+            </button>
+          </div>
+        </div>
+
+        {accountStats.length === 0 ? (
+          <div className="py-5 text-center space-y-2">
+            <p className="text-xs text-slate-600">
+              Belum ada dompet yang diaktifkan untuk memisahkan Cash, Bank, dan E-Wallet.
+            </p>
+            <button
+              type="button"
+              onClick={() => onNavigateSettings('accounts')}
+              className="h-9 px-3.5 rounded-xl bg-[#0F766E] text-white text-xs font-semibold hover:bg-[#115E59]"
+            >
+              Aktifkan Dompet
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+            {accountStats.map(({ account, balance, income, expense }) => (
+              <button
+                key={account.id}
+                type="button"
+                onClick={() => onNavigateHistory(undefined, account.id)}
+                className="p-3.5 rounded-xl border border-slate-200 hover:border-[#0F766E]/50 hover:bg-slate-50/70 transition-colors text-left flex flex-col justify-between gap-2"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <div
+                    className="w-8 h-8 rounded-full text-white flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: account.color }}
+                  >
+                    <CategoryIcon name={account.icon} className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">{account.name}</p>
+                    <p className="text-[10px] text-slate-400 truncate">{ACCOUNT_TYPE_LABELS[account.type]}</p>
+                  </div>
+                </div>
+                <div>
+                  <p
+                    className={`text-sm font-bold font-mono tabular-nums truncate ${
+                      balance < 0 ? 'text-rose-700' : 'text-slate-900'
+                    }`}
+                  >
+                    {balance < 0 ? '-' : ''}
+                    {formatRupiah(Math.abs(balance))}
+                  </p>
+                  <p className="text-[10px] text-slate-400 font-mono tabular-nums truncate mt-0.5">
+                    +{formatCompactRupiah(income)} · -{formatCompactRupiah(expense)}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Chart + Budget Row */}
@@ -371,7 +480,7 @@ export function DashboardView({
             </div>
             <button
               type="button"
-              onClick={onNavigateSettings}
+              onClick={() => onNavigateSettings('categories')}
               className="text-xs font-medium text-[#0F766E] hover:underline whitespace-nowrap"
             >
               Atur Budget
@@ -383,7 +492,7 @@ export function DashboardView({
               <p className="text-sm text-slate-600">Belum ada batas anggaran yang diatur.</p>
               <button
                 type="button"
-                onClick={onNavigateSettings}
+                onClick={() => onNavigateSettings('categories')}
                 className="mt-3 text-xs font-semibold text-[#0F766E] hover:underline"
               >
                 Atur batas anggaran kategori
@@ -475,7 +584,10 @@ export function DashboardView({
                         {tx.merchant || tx.note || tx.categoryName}
                       </p>
                       <p className="text-xs text-slate-500 truncate mt-0.5">
-                        {tx.categoryName} · {tx.profileName} · {formatDateID(tx.date)}
+                        {tx.categoryName}
+                        {tx.accountName ? ` · ${tx.accountName}` : ''}
+                        {' · '}
+                        {tx.profileName} · {formatDateID(tx.date)}
                       </p>
                     </div>
                   </div>
@@ -489,7 +601,13 @@ export function DashboardView({
                       {formatRupiah(tx.amount)}
                     </p>
                     <p className="text-[11px] text-slate-400">
-                      {tx.source === 'receipt' ? 'Struk' : tx.source === 'voice' ? 'Suara' : 'Manual'}
+                      {tx.source === 'receipt'
+                        ? 'Struk'
+                        : tx.source === 'voice'
+                          ? 'Suara'
+                          : tx.source === 'statement'
+                            ? 'e-Statement'
+                            : 'Manual'}
                     </p>
                   </div>
                 </button>

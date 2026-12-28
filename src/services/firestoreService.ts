@@ -19,8 +19,11 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
+  DEFAULT_ACCOUNTS,
   DEFAULT_CATEGORIES,
   DEFAULT_PROFILES,
+  type Account,
+  type AccountType,
   type AppNotification,
   type Category,
   type FamilyProfile,
@@ -119,6 +122,22 @@ export async function initializeHousehold(params: {
         monthlyBudget: cat.monthlyBudget,
         icon: cat.icon,
         color: cat.color,
+        isDefault: true,
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    for (const acc of DEFAULT_ACCOUNTS) {
+      batch.set(doc(db, 'households', householdId, 'accounts', acc.id), {
+        id: acc.id,
+        householdId,
+        name: acc.name,
+        type: acc.type,
+        initialBalance: acc.initialBalance,
+        icon: acc.icon,
+        color: acc.color,
         isDefault: true,
         createdByUid: uid,
         createdAt: serverTimestamp(),
@@ -401,6 +420,134 @@ export async function deleteCategory(householdId: string, categoryId: string): P
   }
 }
 
+export async function saveAccount(
+  householdId: string,
+  data: {
+    id?: string;
+    name: string;
+    type: AccountType;
+    initialBalance: number;
+    icon: string;
+    color: string;
+  },
+): Promise<Account> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Belum login.');
+  const name = data.name.trim().slice(0, 50);
+  if (!name) throw new Error('Nama dompet/rekening tidak boleh kosong.');
+  const initialBalance = Math.max(-100_000_000_000, Math.min(Math.round(Number(data.initialBalance) || 0), 100_000_000_000));
+  const type: AccountType = ['cash', 'bank', 'ewallet', 'other'].includes(data.type) ? data.type : 'other';
+  const icon = data.icon.slice(0, 32) || 'wallet';
+  const color = data.color.slice(0, 20) || '#0F766E';
+
+  if (data.id) {
+    const path = `households/${householdId}/accounts/${data.id}`;
+    try {
+      await updateDoc(doc(db, 'households', householdId, 'accounts', data.id), {
+        name,
+        type,
+        initialBalance,
+        icon,
+        color,
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        id: data.id,
+        householdId,
+        name,
+        type,
+        initialBalance,
+        icon,
+        color,
+        isDefault: false,
+        createdByUid: uid,
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  } else {
+    const id = createSafeId('acc');
+    const path = `households/${householdId}/accounts/${id}`;
+    try {
+      await setDoc(doc(db, 'households', householdId, 'accounts', id), {
+        id,
+        householdId,
+        name,
+        type,
+        initialBalance,
+        icon,
+        color,
+        isDefault: false,
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        id,
+        householdId,
+        name,
+        type,
+        initialBalance,
+        icon,
+        color,
+        isDefault: false,
+        createdByUid: uid,
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  }
+}
+
+export async function deleteAccount(householdId: string, accountId: string): Promise<void> {
+  const path = `households/${householdId}/accounts/${accountId}`;
+  try {
+    await deleteDoc(doc(db, 'households', householdId, 'accounts', accountId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function seedDefaultAccounts(householdId: string): Promise<Account[]> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Belum login.');
+  const path = `households/${householdId}/accounts`;
+  try {
+    const batch = writeBatch(db);
+    const created: Account[] = [];
+    for (const acc of DEFAULT_ACCOUNTS) {
+      batch.set(doc(db, 'households', householdId, 'accounts', acc.id), {
+        id: acc.id,
+        householdId,
+        name: acc.name,
+        type: acc.type,
+        initialBalance: acc.initialBalance,
+        icon: acc.icon,
+        color: acc.color,
+        isDefault: true,
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      created.push({
+        id: acc.id,
+        householdId,
+        name: acc.name,
+        type: acc.type,
+        initialBalance: acc.initialBalance,
+        icon: acc.icon,
+        color: acc.color,
+        isDefault: true,
+        createdByUid: uid,
+      });
+    }
+    await batch.commit();
+    return created;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export interface SaveTransactionInput {
   id?: string;
   type: TransactionType;
@@ -409,6 +556,9 @@ export interface SaveTransactionInput {
   categoryName: string;
   profileId: string;
   profileName: string;
+  accountId?: string;
+  accountName?: string;
+  accountType?: AccountType;
   note: string;
   merchant: string;
   date: string; // YYYY-MM-DD
@@ -430,6 +580,15 @@ export async function saveTransaction(householdId: string, input: SaveTransactio
   const cleanCatName = input.categoryName.trim().slice(0, 50) || 'Lain-lain';
   const cleanProfileName = input.profileName.trim().slice(0, 40) || 'Keluarga';
 
+  const accountFields: { accountId?: string; accountName?: string; accountType?: AccountType } = {};
+  if (input.accountId && input.accountId.trim()) {
+    accountFields.accountId = input.accountId.trim().slice(0, 64);
+    accountFields.accountName = (input.accountName || '').trim().slice(0, 50);
+    if (input.accountType && ['cash', 'bank', 'ewallet', 'other'].includes(input.accountType)) {
+      accountFields.accountType = input.accountType;
+    }
+  }
+
   if (input.id) {
     const path = `households/${householdId}/transactions/${input.id}`;
     try {
@@ -440,6 +599,7 @@ export async function saveTransaction(householdId: string, input: SaveTransactio
         categoryName: cleanCatName,
         profileId: input.profileId,
         profileName: cleanProfileName,
+        ...accountFields,
         note: cleanNote,
         merchant: cleanMerchant,
         date,
@@ -457,6 +617,7 @@ export async function saveTransaction(householdId: string, input: SaveTransactio
         categoryName: cleanCatName,
         profileId: input.profileId,
         profileName: cleanProfileName,
+        ...accountFields,
         note: cleanNote,
         merchant: cleanMerchant,
         date,
@@ -481,6 +642,7 @@ export async function saveTransaction(householdId: string, input: SaveTransactio
         categoryName: cleanCatName,
         profileId: input.profileId,
         profileName: cleanProfileName,
+        ...accountFields,
         note: cleanNote,
         merchant: cleanMerchant,
         date,
@@ -500,6 +662,7 @@ export async function saveTransaction(householdId: string, input: SaveTransactio
         categoryName: cleanCatName,
         profileId: input.profileId,
         profileName: cleanProfileName,
+        ...accountFields,
         note: cleanNote,
         merchant: cleanMerchant,
         date,
@@ -511,6 +674,94 @@ export async function saveTransaction(householdId: string, input: SaveTransactio
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, path);
     }
+  }
+}
+
+export async function batchImportTransactions(
+  householdId: string,
+  items: SaveTransactionInput[],
+): Promise<Transaction[]> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Belum login.');
+  const validItems = items.filter((item) => {
+    const amt = Math.round(Number(item.amount));
+    return Number.isFinite(amt) && amt > 0 && amt <= 100_000_000_000;
+  });
+  if (validItems.length === 0) return [];
+
+  const path = `households/${householdId}/transactions`;
+  const created: Transaction[] = [];
+  const CHUNK_SIZE = 400;
+
+  try {
+    for (let i = 0; i < validItems.length; i += CHUNK_SIZE) {
+      const chunk = validItems.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const input of chunk) {
+        const id = createSafeId('tx');
+        const amount = Math.round(Number(input.amount));
+        const date = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(input.date) ? input.date : `${getCurrentMonthKey()}-01`;
+        const monthKey = date.slice(0, 7);
+        const yearKey = date.slice(0, 4);
+        const cleanNote = input.note.trim().slice(0, 240);
+        const cleanMerchant = input.merchant.trim().slice(0, 100);
+        const cleanCatName = input.categoryName.trim().slice(0, 50) || 'Lain-lain';
+        const cleanProfileName = input.profileName.trim().slice(0, 40) || 'Keluarga';
+
+        const accountFields: { accountId?: string; accountName?: string; accountType?: AccountType } = {};
+        if (input.accountId && input.accountId.trim()) {
+          accountFields.accountId = input.accountId.trim().slice(0, 64);
+          accountFields.accountName = (input.accountName || '').trim().slice(0, 50);
+          if (input.accountType && ['cash', 'bank', 'ewallet', 'other'].includes(input.accountType)) {
+            accountFields.accountType = input.accountType;
+          }
+        }
+
+        const docData = {
+          id,
+          householdId,
+          type: input.type,
+          amount,
+          categoryId: input.categoryId,
+          categoryName: cleanCatName,
+          profileId: input.profileId,
+          profileName: cleanProfileName,
+          ...accountFields,
+          note: cleanNote,
+          merchant: cleanMerchant,
+          date,
+          monthKey,
+          yearKey,
+          source: 'statement' as TransactionSource,
+          authorUid: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        batch.set(doc(db, 'households', householdId, 'transactions', id), docData);
+        created.push({
+          id,
+          householdId,
+          type: input.type,
+          amount,
+          categoryId: input.categoryId,
+          categoryName: cleanCatName,
+          profileId: input.profileId,
+          profileName: cleanProfileName,
+          ...accountFields,
+          note: cleanNote,
+          merchant: cleanMerchant,
+          date,
+          monthKey,
+          yearKey,
+          source: 'statement',
+          authorUid: uid,
+        });
+      }
+      await batch.commit();
+    }
+    return created;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
@@ -732,4 +983,4 @@ export async function evaluateBudgetAlert(params: {
   return null;
 }
 
-export type { FamilyProfile, HouseholdSettings };
+export type { Account, FamilyProfile, HouseholdSettings };
